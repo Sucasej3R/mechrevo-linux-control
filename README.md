@@ -10,7 +10,7 @@
 
 ---
 
-## 二改内容（v3.5.0）
+## 二改内容（v3.5.1）
 
 相比上游 `v3.4.3`，主要改动如下：
 
@@ -19,6 +19,7 @@
 3. **KDE Plasma Wayland 适配**：`mrv-gui` 默认走 `GDK_BACKEND=x11`，去掉 KDE Wayland 强加的原生外层标题栏；新增单实例唤醒（`/run/user/<uid>/mrv-gui.sock`），重复启动时直接唤出已有窗口。
 4. **状态持久化与睡眠恢复**：开机及 S3/S0ix 睡眠唤醒后自动恢复性能档位、充电阈值、键盘灯与全部 4 项 INOU 硬件开关；修复离电自动关灯在 ITE 8291 上不生效、离电时 EC `0x0751` 返回 `0x20` 被误判为 `custom(0x20)`、以及关灯后丢失上次亮度记忆的问题。
 5. **机型档案与细节补齐**：新增 **苍龙 16X Pro**（R9 9955HX + RTX 5070 Ti）档案；修复 `/opt/mrv/models.json` 路径读取；GUI 控制页开放“触控板开关”；修复滑条滚轮/点击防抖及切档后 GPU 功耗上限刷新延迟。
+6. **修复 Windows 自定义模式残留位 + 机身物理模式键与 KDE OSD（v3.5.1）**：EC 写白名单加入 `0x0727`，切档/开机自动清除 bit6（`CUME`），修复从 Windows 自定义模式关机进 Linux 后模式按键灯锁死及平台功耗参数异常；新增 `Uniwill WMI hotkeys`（`KEY_F14` / `0xB0`）监听，实现机身物理模式键与 `mrvctl profile cycle` 循环切换三档，并异步弹出 KDE 原生居中 OSD（非 KDE 回退 `notify-send`）。
 
 ---
 
@@ -28,7 +29,7 @@
 - **直接走硬件通道**：通过 ACPI `\_SB.AMW0.WKBC`、EC 寄存器、`uniwill_laptop`、`hidraw` 和 `nvidia-powerd` 工作，不改内核、不改 NVIDIA 闭源驱动。
 - **不干预内核调度器**：切档只写 EC `0x0751` 并联动 `amd-pstate-epp`（静音档关睿频压制 9955HX 单核积热以保持风扇低转速；平衡/狂暴档全开睿频，不影响 BIOS PBO 负压）。
 - **资源占用低**：纯 Python + GTK3，无 OpenRGB 等重型依赖，后台静置 CPU 占用接近 0%。
-- **安全边界清晰**：EC 写入有寄存器白名单（仅 `0x0751` 与 `0x07B9`）和写后读回校验，`/proc/acpi/call` 有线程锁 + 跨进程 `flock`。
+- **安全边界清晰**：EC 写入有寄存器白名单（仅 `0x0751`、`0x0727` 与 `0x07B9`）和写后读回校验，`/proc/acpi/call` 有线程锁 + 跨进程 `flock`。
 
 **缺点**
 - **依赖 `acpi_call` 内核模块**：开启 Secure Boot 的机器需要自行签模块才能加载。
@@ -99,7 +100,7 @@ sudo ./install.sh
 ```bash
 mrvctl status                        # 整机状态
 mrvctl info                          # 机型识别与功能支持状态
-mrvctl profile office|balanced|boost # 静音 / 平衡 / 狂暴
+mrvctl profile office|balanced|boost|cycle # 静音 / 平衡 / 狂暴 / 循环切换
 mrvctl fan boost | fan auto          # 强冷 / 自动
 mrvctl fan guard on 88 78            # 高温自动强冷阈值
 mrvctl kbd 150                       # 亮度 0-200

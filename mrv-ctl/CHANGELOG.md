@@ -1,5 +1,11 @@
 # 变更记录
 
+## 3.5.1 — 2026-11-28 · 自定义模式位修复、机身物理模式键与 KDE OSD
+
+- 修复从 Windows 自定义模式关机进 Linux 后模式按键灯锁死在自定义态且平台功耗异常的问题：白名单新增 EC `0x0727`，切档与开机恢复时自动清除 bit6（`CUME`）
+- 新增机身物理模式键监听（`Uniwill WMI hotkeys`, `scancode 0xB0 → KEY_F14`），按一下即可在 `office → balanced → boost` 间循环切档（带 0.4s 防抖，不独占其他热键），同时支持 `mrvctl profile cycle`
+- 物理键/循环切档时异步弹出 KDE 原生居中 OSD（静音模式 / 平衡模式 / 狂暴模式，匹配 Breeze 图标；非 KDE 环境自动回退 `notify-send`）
+
 ## 3.5.0 — 2026-11-01 · 苍龙 16X Pro 适配与 Arch / Wayland 修复
 
 - 新增 ITE 8291 (`048d:600b`) USB HID 键盘灯驱动（`/dev/hidraw*`），支持单色、彩虹、亮度调节与关灯；无该芯片时回退 `uniwill_laptop` sysfs
