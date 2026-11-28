@@ -40,13 +40,29 @@ ACPI_CALL = "/proc/acpi/call"
 # 0x0751: DSDT 称 bit4 TBME (狂暴) / bit7 UFME (办公静音), 都为 0 即平衡; 上游驱动称 MANUAL_FAN_CTRL
 # (bit4 TURBO / bit5 HIGH / bit6 BOOST / bit7 USER). EC 固件据此切换 CPU 功耗墙与 NVPCF 平台参数,
 # 并自行触发 SCI (_Q83/_Q84/_Q9C) 通知 NVIDIA 驱动 (docs/perf/2-ab.jsonl, 3-downward.jsonl)
+# 0x0727: bit6 = CUME (自定义性能模式, 优先级高于 0x0751; Windows 自定义模式关机后会经 CMOS 持久带入 Linux,
+# 不清零会导致机身模式按键灯锁死在自定义态且 PMSC/PMSF 走自定义分支)
 EC_REG_PROFILE = 0x0751
+EC_REG_CUSTOM = 0x0727
 EC_REG_CHARGE = 0x07B9
-EC_WHITELIST = {EC_REG_PROFILE, EC_REG_CHARGE}
+EC_WHITELIST = {EC_REG_PROFILE, EC_REG_CUSTOM, EC_REG_CHARGE}
 
 PROFILE_BITS = {"office": 0xA0, "balanced": 0x00, "boost": 0x10}
+PROFILE_CYCLE = ("office", "balanced", "boost")
+PROFILE_OSD = {
+    "office": ("battery-profile-powersave", "静音模式"),
+    "balanced": ("battery-profile-balanced", "平衡模式"),
+    "boost": ("battery-profile-performance", "狂暴模式"),
+}
 PROFILE_CLEAR = 0xB0
+CUME_BIT = 0x40             # 0x0727 bit6 (自定义模式标志位)
 FAN_BOOST_BIT = 0x40        # 全速模式; 本机唯一实测有效的风扇写控制 (docs/probe/fan-experiment-3-direct.log)
+
+WMI_HOTKEY_NAME = "Uniwill WMI hotkeys"
+EV_KEY = 1
+KEY_F14 = 184               # Uniwill WMI scancode 0xB0 -> 机身物理模式切换键
+INPUT_EVENT_FMT = "llHHI"   # struct input_event (64-bit Linux)
+INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
 
 GUARD_POLL = 2.0            # 温度采样周期 (秒)
 GUARD_DEFAULT = {"enabled": True, "on": 88, "off": 78}   # 高温自动强冷: 超过 on 开启, 回落到 off 关闭
@@ -270,12 +286,24 @@ def _invalidate_gpu_limits():
     threading.Thread(target=_delayed, daemon=True).start()
 
 
+def clear_custom_mode() -> bool:
+    """清除 EC 0x0727 bit6 (CUME 自定义模式位), 避免按键灯与 PMSC/PMSF 被自定义模式劫持"""
+    cume = ec_read(EC_REG_CUSTOM)
+    if cume is None or not (cume & CUME_BIT):
+        return True
+    save_baseline("custom_reg", f"0x{cume:02X}")
+    ok = ec_write_verified(EC_REG_CUSTOM, cume & ~CUME_BIT, CUME_BIT)
+    log(f"检测到自定义模式位 CUME=1 (0x0727=0x{cume:02X}), 清除: {'OK' if ok else 'FAIL'}")
+    return ok
+
+
 def set_profile(name, link=True, kbd=False):
     """link=False: 只切 EC 档位位, 不做任何联动 (校准用); kbd=False: 联动 CPU 但不动键盘灯 (保留用户键盘灯设置)"""
     global _profile_seen
     if name not in PROFILE_BITS:
         return {"ok": False, "error": f"未知档位 {name}"}
     with _profile_lock:
+        clear_custom_mode()
         cur = ec_read(EC_REG_PROFILE)
         if cur is None:
             return {"ok": False, "error": "EC 读失败"}
@@ -290,6 +318,125 @@ def set_profile(name, link=True, kbd=False):
                 apply_profile_actions(name, kbd=kbd)
     log(f"性能模式 -> {name}: {'OK' if ok else 'FAIL'}")
     return {"ok": ok, "profile": name if ok else None}
+
+
+def show_profile_osd(name: str):
+    """向活动桌面会话发送 KDE 原生 OSD (非 KDE 回退 notify-send); 异步执行不阻塞切档"""
+    meta = PROFILE_OSD.get(name)
+    if not meta:
+        return
+    icon, label = meta
+
+    def _run():
+        run_user = "/run/user"
+        if not os.path.isdir(run_user):
+            return
+        for entry in os.listdir(run_user):
+            if not entry.isdigit():
+                continue
+            uid = int(entry)
+            if uid < 1000:
+                continue
+            bus = f"{run_user}/{uid}/bus"
+            if not os.path.exists(bus):
+                continue
+            try:
+                pw = pwd.getpwuid(uid)
+            except KeyError:
+                continue
+            env = {
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "HOME": pw.pw_dir,
+                "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus}",
+            }
+            kw = {"env": env, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 2}
+            if os.geteuid() == 0:
+                kw.update(user=uid, group=pw.pw_gid, extra_groups=[])
+            try:
+                r = subprocess.run(
+                    ["busctl", "--user", "call",
+                     "org.kde.plasmashell", "/org/kde/osdService",
+                     "org.kde.osdService", "showText", "ss", icon, label],
+                    **kw,
+                )
+                if r.returncode == 0:
+                    continue
+            except Exception:
+                pass
+            try:
+                subprocess.run(
+                    ["notify-send", "-a", "机械革命控制台", "-i", icon, "-t", "1800",
+                     "-h", "string:x-canonical-private-synchronous:mrv-profile", label],
+                    **kw,
+                )
+            except Exception:
+                pass
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def cycle_profile():
+    """在 静音 -> 平衡 -> 狂暴 间循环切换 (支持机身物理模式键与 mrvctl profile cycle)"""
+    with _profile_lock:
+        cur = get_profile()
+        if cur in PROFILE_CYCLE:
+            nxt = PROFILE_CYCLE[(PROFILE_CYCLE.index(cur) + 1) % len(PROFILE_CYCLE)]
+        else:
+            nxt = "balanced"
+        r = set_profile(nxt, kbd=False)
+    if r.get("ok"):
+        show_profile_osd(nxt)
+    return r
+
+
+def find_wmi_hotkey_dev():
+    """动态查找 Uniwill WMI hotkeys 对应的 /dev/input/event* 设备路径"""
+    base = "/sys/class/input"
+    if not os.path.isdir(base):
+        return None
+    for entry in sorted(os.listdir(base)):
+        if not entry.startswith("event"):
+            continue
+        if read_text(f"{base}/{entry}/device/name") == WMI_HOTKEY_NAME:
+            path = f"/dev/input/{entry}"
+            if os.path.exists(path):
+                return path
+    return None
+
+
+def mode_key_loop():
+    """监听机身物理模式键 (Uniwill WMI hotkeys, scancode 0xB0 -> KEY_F14)"""
+    last_press = 0.0
+    announced = None
+    while True:
+        dev = find_wmi_hotkey_dev()
+        if not dev:
+            if announced is not False:
+                log(f"未找到 {WMI_HOTKEY_NAME} 输入设备, 等待热插拔...")
+                announced = False
+            time.sleep(5)
+            continue
+        try:
+            with open(dev, "rb", buffering=0) as f:
+                if announced != dev:
+                    log(f"物理模式键监听就绪: {dev} ({WMI_HOTKEY_NAME}, KEY_F14)")
+                    announced = dev
+                while True:
+                    data = f.read(INPUT_EVENT_SIZE)
+                    if not data or len(data) < INPUT_EVENT_SIZE:
+                        break
+                    _sec, _usec, etype, code, val = struct.unpack(INPUT_EVENT_FMT, data)
+                    if etype == EV_KEY and code == KEY_F14 and val == 1:
+                        now = time.monotonic()
+                        if now - last_press < 0.4:
+                            continue
+                        last_press = now
+                        r = cycle_profile()
+                        log(f"物理模式键触发循环切换 -> {r.get('profile')}: {'OK' if r.get('ok') else r.get('error')}")
+        except OSError as e:
+            log(f"WARN 物理模式键监听中断 ({dev}): {e}")
+            announced = None
+            time.sleep(3)
 
 
 def _boottime_gap():
@@ -1026,7 +1173,8 @@ def handle_cmd(cmd):
     if op == "status":
         return status()
     if op == "profile":
-        return set_profile(cmd.get("value", ""))
+        val = cmd.get("value", "")
+        return cycle_profile() if val in ("cycle", "next") else set_profile(val)
     if op == "charge":
         return set_charge_limit(int(cmd.get("value", 0)))
     if op == "kbd":
@@ -1208,6 +1356,11 @@ def restore_on_boot():
     if prof in PROFILE_BITS:
         r = set_profile(prof, kbd=False)
         log(f"开机恢复性能模式 {prof}: {r.get('ok')}")
+    elif (ec_read(EC_REG_CUSTOM) or 0) & CUME_BIT:
+        cur_p = get_profile()
+        if cur_p in PROFILE_BITS:
+            r = set_profile(cur_p, kbd=False)
+            log(f"开机清除自定义模式位并同步 {cur_p}: {r.get('ok')}")
     if st.get("fan_curve"):
         state_update(fan_curve=None)     # 旧版用户态曲线的残留状态
     _restore_extras()
@@ -1257,6 +1410,7 @@ def main():
     threading.Thread(target=restore_on_boot, daemon=True).start()
     threading.Thread(target=ac_poll_loop, daemon=True).start()
     threading.Thread(target=profile_watch_loop, daemon=True).start()
+    threading.Thread(target=mode_key_loop, daemon=True).start()
     serve()
 
 
