@@ -1,5 +1,13 @@
 # 变更记录
 
+## 4.0.0 — 2026-12-13 · Qt6 QML 重构、自定义功耗/风扇曲线与定时限充
+
+- **全新 PySide6 (Qt6 + QML) 原生 Wayland 界面**：彻底替换旧版 GTK3 前端，新增 `mrv-ctl/mrvui/`（`app.py` + 10 个 QML 磨砂玻璃组件：`Main` / `GlassCard` / `RingGauge` / `AreaSparkline` / `FanCurveEditor` / `GlassSlider` / `PillSwitch` / `SegmentedPill` / `ThemeTokens` / `VecIcon`），支持深浅主题切换、可视化 10 点风扇曲线拖拽编辑与悬浮胶囊状态栏；`install-arch.sh` 同步迁移至 `pyside6` 与 `--minimized` 托盘自启
+- **性能模式与自定义调校**：完整支持 `office` / `balanced` / `boost`（含静音狂暴 `silent` / 高能狂暴 `extreme` 子模式）/ `custom` 四档；支持自定义 CPU `PL1` / `PL2` / `PL4`（强制 `PL4 >= PL2 + 20W` 防 VRM 锁频）、AMD 温度墙（`0x0783-0x0786`）以及 GPU cTGP 偏移与 Dynamic Boost（`0x0743-0x0746`）
+- **RamFan1 自定义风扇曲线与看门狗**：打通 `0x0F00-0x0F5F` + `0x07C5 b7` + `0x07C6 b2` 10 点自定义温控曲线并内置低转速保护看门狗；支持 `Fn+1` 硬件强冷键同步与风扇响应斜率（`0x0787`）
+- **电池保护全面升级**：支持 `0x07F4-0x07F6` 定时充电保持（Charge Hold，40–100%，关机持续生效）、官方三档降压护电池（`Long_Life` / `Standard` / `Trickle`），保留旧机型 `0x07B9` 回退并修复 `100% -> 0x00` 编码
+- **外设与自愈增强**：ITE 8291 RGB 与内核驱动 / `Fn+F6/F7` 亮度双向同步；休眠唤醒复检 `0x0741 b0`（APExist）；更新 `models.json` 补齐 `CANGLONG Series-X6xR55`（EC 96.0 / GFID=25）出厂功耗预设（45 / 85 / 145 W）；`mrvctl` 同步扩展 `turbo` / `custom` / `fan curve` / `battery` 子命令
+
 ## 3.5.1 — 2026-11-28 · 自定义模式位修复、机身物理模式键与 KDE OSD
 
 - 修复从 Windows 自定义模式关机进 Linux 后模式按键灯锁死在自定义态且平台功耗异常的问题：白名单新增 EC `0x0727`，切档与开机恢复时自动清除 bit6（`CUME`）

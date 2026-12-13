@@ -1,5 +1,5 @@
 #!/bin/bash
-# mrv-ctl (mechrevo-linux-control v3.5.0 二改增强版) Arch / CachyOS 一键安装脚本
+# mrv-ctl (mechrevo-linux-control v4.0) Arch / CachyOS 一键安装脚本
 #
 # 特点：
 #   * 保留已装的 mechrevo-drivers-dkms / tuxedo-drivers (若存在)，不卸载、不破坏原驱动包。
@@ -33,8 +33,7 @@ echo "==> 使用源码目录: $SRC"
 echo "==> 检查依赖..."
 check() { command -v "$1" >/dev/null 2>&1 && echo "  [ok] $1" || { echo "  [缺] $1 —— 请先: pacman -S $2" >&2; }; }
 check python3 python
-python3 -c "import gi; gi.require_version('Gtk','3.0')" 2>/dev/null && echo "  [ok] python-gobject+gtk3" || echo "  [缺] python-gobject / gtk3 —— pacman -S python-gobject gtk3"
-python3 -c "import gi; gi.require_version('AyatanaAppIndicator3','0.1')" 2>/dev/null && echo "  [ok] AyatanaAppIndicator3" || echo "  [注] libayatana-appindicator 未安装（可选，用于系统托盘图标）"
+python3 -c "import PySide6" 2>/dev/null && echo "  [ok] PySide6 (Qt6)" || echo "  [缺] pyside6 —— pacman -S pyside6"
 if [ -e /proc/acpi/call ] || modinfo acpi_call >/dev/null 2>&1; then
     echo "  [ok] acpi_call"
 else
@@ -44,10 +43,13 @@ command -v nvidia-powerd >/dev/null 2>&1 && echo "  [ok] nvidia-powerd" || echo 
 
 # ---------- 1. 部署文件 ----------
 echo "==> 部署到 /opt/mrv 与 /usr/local/bin ..."
-install -d -m 755 /opt/mrv
+install -d -m 755 /opt/mrv /opt/mrv/mrvui /opt/mrv/mrvui/qml
 install -m 755 "$SRC/mrvd.py"          /opt/mrv/mrvd.py
 install -m 644 "$SRC/mrvmodel.py"      /opt/mrv/mrvmodel.py
 install -m 644 "$SRC/data/models.json" /opt/mrv/models.json
+install -m 644 "$SRC/mrvui/__init__.py" /opt/mrv/mrvui/__init__.py
+install -m 644 "$SRC/mrvui/app.py"      /opt/mrv/mrvui/app.py
+install -m 644 "$SRC/mrvui/qml/"*.qml   /opt/mrv/mrvui/qml/
 install -m 755 "$SRC/mrvctl"           /usr/local/bin/mrvctl
 install -m 755 "$SRC/mrv-gui"          /usr/local/bin/mrv-gui
 install -m 644 "$SRC/mrvd.service"     /usr/lib/systemd/system/mrvd.service
@@ -130,7 +132,7 @@ EOF
 cat > /etc/xdg/autostart/mrv-ctl-autostart.desktop <<'EOF'
 [Desktop Entry]
 Name=mrv-ctl 托盘
-Exec=/usr/local/bin/mrv-gui
+Exec=/usr/local/bin/mrv-gui --minimized
 Terminal=false
 Type=Application
 X-GNOME-Autostart-enabled=true

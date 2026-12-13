@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-mrvctl — 机械革命 Linux 控制台 CLI
+mrvctl v4.0 — 机械革命 Linux 控制台 CLI
 
 用法:
-  mrvctl status                        整机状态
-  mrvctl profile office|balanced|boost 性能模式
-  mrvctl fan auto                      风扇交还 EC 固件曲线
-  mrvctl fan boost                     强冷 (EC 全速模式)
-  mrvctl fan guard on|off [开 关]      高温自动强冷, 如 fan guard on 88 78
-  mrvctl kbd <0-200>                   键盘背光亮度
-  mrvctl kbd color <R> <G> <B>         RGB 颜色 (0-200)
-  mrvctl kbd effect solid|rainbow|off  灯效
-  mrvctl charge <20-100>               电池限充
-  mrvctl mux query                     独显直连状态查询
-  mrvctl mux dgpu|standard --yes       Mux 切换 (需重启生效, 谨慎)
-  mrvctl info                          机型识别 / 档案 / 能力门槛
-  mrvctl calibrate                     本机实测各档 CPU 功耗墙 (约 2 分钟, 会满载 CPU)
-
-写操作需要 root 或 sudo/mrv 组成员。
+  mrvctl status                              整机状态
+  mrvctl info                                机型识别 / EC 出厂预设 / 能力矩阵
+  mrvctl profile office|balanced|boost|custom|cycle  切换性能模式
+  mrvctl turbo silent|extreme                狂暴子模式 (静音狂暴 / 高能狂暴)
+  mrvctl custom <PL1> <PL2> <PL4> [TempC]    设置并应用自定义 CPU 功耗与温度墙
+  mrvctl fan auto | fan boost                EC 自动曲线 / 手动强冷
+  mrvctl fan guard on|off [开 关]            高温自动强冷阈值
+  mrvctl fan curve off                       释放自定义风扇曲线回固件自动
+  mrvctl charge <40-100>                     定时充电保持限充上限 (关机持续生效)
+  mrvctl battery Long_Life|Standard|Trickle  官方三档电池降压保护
+  mrvctl kbd <0-200>                         键盘背光亮度
+  mrvctl kbd color <R> <G> <B>               RGB 颜色 (0-200)
+  mrvctl kbd effect solid|rainbow|off        灯效
+  mrvctl mux query | mux dgpu|standard --yes 独显直连查询与切换
+  mrvctl calibrate                           本机实测各档 CPU 功耗墙
 """
 
 import json
@@ -26,15 +26,15 @@ import socket
 import sys
 import time
 
-PPT_SOURCE = {"calibrated": "本机校准", "model": "内置档案"}
-
+PPT_SOURCE = {"ec_factory": "EC 出厂预设", "calibrated": "本机校准", "model": "内置档案", "custom": "自定义"}
+BAT_MODE_CN = {"Long_Life": "长效(满电)", "Standard": "均衡(降压)", "Trickle": "工作站(深度降压)"}
 SOCK_PATH = "/run/mrvd/mrvd.sock"
 
 
 def call(cmd):
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(15)
+        s.settimeout(25)
         s.connect(SOCK_PATH)
         s.sendall(json.dumps(cmd).encode())
         buf = b""
@@ -55,46 +55,84 @@ def fmt(v, spec="", unit="", none="--"):
 
 
 def cmd_status(r):
-    print(f"性能模式   : {r.get('profile')}")
+    prof = r.get("profile")
+    extra = ""
+    if prof == "boost":
+        extra = " (静音狂暴)" if r.get("turbo_silent") else " (高能狂暴)"
+    elif prof == "office":
+        extra = " (关睿频)" if r.get("cpu_boost") is False else " (开睿频)"
+    print(f"性能模式   : {prof}{extra}")
+
     p = r.get("platform") or {}
     src = PPT_SOURCE.get(p.get("cpu_ppt_source"), "")
-    cap = f"CPU 功耗墙 ≈{p['cpu_ppt_w']} W ({src}) · " if p.get("cpu_ppt_w") else ""
-    print(f"平台参数   : {cap}TPP {fmt(p.get('tpp_w'), '', ' W')} · 动态加速 {fmt(p.get('db_w'), '', ' W')}"
+    cap = f"CPU 功耗墙 {p['cpu_ppt_w']} W ({src}) · " if p.get("cpu_ppt_w") else ""
+    tlim = f"温度墙 {p['cpu_temp_limit_c']}°C · " if p.get("cpu_temp_limit_c") else ""
+    print(f"平台参数   : {cap}{tlim}TPP {fmt(p.get('tpp_w'), '', ' W')} · DB {fmt(p.get('db_w'), '', ' W')}"
           f" · GPU 基础 {fmt(p.get('ctgp_base_w'), '', ' W')}")
-    g = r.get("gpu", {})
+
+    c = r.get("cpu") or {}
+    print(f"CPU 遥测   : {fmt(c.get('power_w'), '.1f', ' W')} · 均频 {fmt(c.get('freq_avg_mhz'), '', ' MHz')} "
+          f"(最高 {fmt(c.get('freq_max_mhz'), '', ' MHz')}) · {fmt(r.get('cpu_temp'), '.0f', '°C')}")
+
+    g = r.get("gpu") or {}
     if g.get("suspended"):
-        print("GPU        : 独显休眠中")
+        print("GPU 遥测   : 独显休眠中")
     elif "draw_w" in g:
-        print(f"GPU 功耗   : {fmt(g.get('draw_w'), '.1f', ' W')} / 当前上限 "
-              f"{fmt(g.get('current_limit_w'), '.0f', ' W')} (最大 {fmt(g.get('max_limit_w'), '.0f', ' W')})")
+        print(f"GPU 遥测   : {fmt(g.get('draw_w'), '.1f', ' W')} / 上限 "
+              f"{fmt(g.get('current_limit_w'), '.0f', ' W')} (最大 {fmt(g.get('max_limit_w'), '.0f', ' W')})"
+              f" · {fmt(r.get('gpu_temp'), '.0f', '°C')}")
     else:
-        print(f"GPU        : {g.get('error')}")
-    print(f"CPU/GPU 温度: {fmt(r.get('cpu_temp'), '.0f', '°C')} / {fmt(r.get('gpu_temp'), '.0f', '°C')}")
-    print(f"风扇       : 主 {fmt(r.get('fan1_rpm'))} RPM  副 {fmt(r.get('fan2_rpm'))} RPM (pwm={fmt(r.get('pwm1'))})")
+        print(f"GPU 遥测   : {g.get('error')}")
+
+    print(f"风扇转速   : 主 {fmt(r.get('fan1_rpm'))} RPM (pwm={fmt(r.get('pwm1'))})  "
+          f"副 {fmt(r.get('fan2_rpm'))} RPM (pwm={fmt(r.get('pwm2'))})")
     mode = r.get("fan_mode")
-    desc = {"auto": "EC 固件曲线", "boost": "强冷 (全速)", "auto-boost": "高温自动强冷中"}.get(mode, mode)
-    g = r.get("fan_guard") or {}
-    guard = f"开 ≥{g.get('on')}°C / 关 ≤{g.get('off')}°C" if g.get("enabled") else "关闭"
-    print(f"风扇模式   : {desc}  (高温自动强冷: {guard})")
-    print(f"限充阈值   : {fmt(r.get('charge_limit_pct'), '', '%', 'EC 读取失败')}")
-    effect = "彩虹" if r.get("kbd_rainbow") else "单色"
-    print(f"键盘灯     : {effect} RGB({r.get('kbd_rgb')}) 亮度 {r.get('kbd_brightness')}")
+    fc = r.get("fan_curve") or {}
+    curve_tag = " + RamFan1 自定义曲线" if fc.get("latched") else ""
+    desc = {"auto": "EC 自动曲线", "boost": "强冷 (全速)", "auto-boost": "高温自动强冷中"}.get(mode, mode)
+    fg = r.get("fan_guard") or {}
+    guard = f"开 ≥{fg.get('on')}°C / 关 ≤{fg.get('off')}°C" if fg.get("enabled") else "关闭"
+    print(f"风扇模式   : {desc}{curve_tag}  (高温强冷: {guard})")
+
+    ch = r.get("charge_hold") or {}
+    bat = r.get("battery") or {}
+    hold_txt = f"已拦截停充 (余 {ch.get('minutes_left', 0)//60}h)" if ch.get("blocked") else "未拦截"
+    bm = bat.get("battery_mode")
+    bm_txt = BAT_MODE_CN.get(bm, bm or "--")
+    print(f"电池保护   : 限充 {fmt(r.get('charge_limit_pct'), '', '%')} [{ch.get('backend', '--')} · {hold_txt}]"
+          f" · 护航 {bm_txt} · 电量 {fmt(bat.get('capacity_pct'), '', '%')} ({bat.get('status') or '--'})")
+
+    br = r.get("kbd_brightness")
+    effect = "已关闭" if str(br) == "0" else ("彩虹" if r.get("kbd_rainbow") else "单色")
+    print(f"键盘背光   : {effect} RGB({r.get('kbd_rgb')}) 亮度 {br}")
 
 
 def cmd_info(r):
     f = r.get("features") or {}
     i = f.get("identity") or {}
     m = f.get("model")
+    print(f"服务版本   : mrvd v{r.get('version') or f.get('version') or '?'}")
     print(f"机型识别   : {i.get('vendor')} / {i.get('product')} / 主板 {i.get('board')}")
-    print(f"             BIOS {i.get('bios')} · EC 平台代际 {i.get('gfid')} · {i.get('cpu')} · GPU PCI {i.get('gpu_pci')}")
-    print(f"机型档案   : {m['name'] + ' (' + m['id'] + ')' if m else '未收录 (只开放探测到的能力, 不套用任何功耗数值)'}")
-    table = f.get("cpu_ppt_table") or {}
-    src = PPT_SOURCE.get(f.get("cpu_ppt_source"), "无")
-    print(f"CPU 功耗墙 : {src}  " + "  ".join(f"{k}={v}W" for k, v in table.items()))
+    print(f"             BIOS {i.get('bios')} · EC {f.get('ec_version') or '?'} · GFID {i.get('gfid')} · {i.get('cpu')} · GPU {f.get('gpu_name')}")
+    print(f"机型档案   : {m['name'] + ' (' + m['id'] + ')' if m else '未收录'}")
+    presets = f.get("ec_presets") or {}
+    if presets:
+        parts = []
+        for k in ("office", "balanced", "boost"):
+            if k in presets:
+                e = presets[k]
+                parts.append(f"{k}={e['pl1']}/{e['pl2']}/{e.get('pl4') or '?'}W({e.get('temp_c') or '?'}°C)")
+        print("EC出厂预设 : " + "  ".join(parts))
     print("DSDT 方法  : " + "  ".join(f"{k}{'✓' if v else '✗'}" for k, v in (f.get("dsdt") or {}).items()))
-    print("能力门槛   :")
-    for name, g in (f.get("gates") or {}).items():
-        print(f"  {name:10s} {'开放' if g.get('ok') else '关闭: ' + g.get('why', '')}")
+    caps = [
+        ("定时限充(0x07F4)", f.get("charge_hold")),
+        ("三档护电池", f.get("battery_modes")),
+        ("狂暴子模式", f.get("turbo_submode")),
+        ("自定义功耗墙", f.get("custom_power")),
+        ("RamFan1曲线", f.get("ramfan1")),
+        ("独显直连MUX", f.get("mux")),
+    ]
+    print("高级能力   : " + "  ".join(f"{k}{'✓' if v else '✗'}" for k, v in caps))
 
 
 def cmd_calibrate():
@@ -136,14 +174,30 @@ def main():
         cmd_calibrate()
     elif op == "profile":
         if not rest:
-            sys.exit("用法: mrvctl profile office|balanced|boost")
+            sys.exit("用法: mrvctl profile office|balanced|boost|custom|cycle")
         r = call({"op": "profile", "value": rest[0]})
         done(r, f"已切换: {r.get('profile')}")
+    elif op == "turbo":
+        if rest and rest[0] in ("silent", "extreme"):
+            r = call({"op": "turbo_silent", "value": rest[0] == "silent"})
+            done(r, f"狂暴子模式 -> {'静音狂暴' if r.get('turbo_silent') else '高能狂暴'}")
+        sys.exit("用法: mrvctl turbo silent|extreme")
+    elif op == "custom":
+        if len(rest) in (3, 4) and all(x.isdigit() for x in rest):
+            cmd = {"op": "custom_power", "pl1": int(rest[0]), "pl2": int(rest[1]), "pl4": int(rest[2]), "apply_now": True}
+            if len(rest) == 4:
+                cmd["temp_limit"] = int(rest[3])
+            r = call(cmd)
+            cp = r.get("custom_power") or {}
+            done(r, f"自定义模式已应用: PL1={cp.get('pl1')}W PL2={cp.get('pl2')}W PL4={cp.get('pl4')}W Temp={cp.get('temp_limit')}°C")
+        sys.exit("用法: mrvctl custom <PL1> <PL2> <PL4> [TempC]")
     elif op == "fan":
         if rest and rest[0] == "auto":
             done(call({"op": "fan", "value": "auto"}), "风扇已交还 EC 固件曲线")
         elif rest and rest[0] == "boost":
             done(call({"op": "fan", "value": "boost"}), "强冷已开启")
+        elif len(rest) >= 2 and rest[0] == "curve" and rest[1] == "off":
+            done(call({"op": "fan_curve", "enabled": False}), "自定义风扇曲线已关闭，交还 EC 自动")
         elif len(rest) >= 2 and rest[0] == "guard" and rest[1] in ("on", "off"):
             cmd = {"op": "fan_guard", "enabled": rest[1] == "on"}
             if len(rest) >= 4 and rest[2].isdigit() and rest[3].isdigit():
@@ -151,10 +205,21 @@ def main():
             r = call(cmd)
             g = r.get("fan_guard") or {}
             done(r, f"高温自动强冷: {'开' if g.get('enabled') else '关'} (≥{g.get('on')}°C 开启, ≤{g.get('off')}°C 关闭)")
-        sys.exit("用法: mrvctl fan auto | fan boost | fan guard on|off [开启温度 关闭温度]")
+        sys.exit("用法: mrvctl fan auto | fan boost | fan curve off | fan guard on|off [开 关]")
+    elif op == "charge":
+        if not rest or not rest[0].isdigit():
+            sys.exit("用法: mrvctl charge <40-100>")
+        r = call({"op": "charge", "value": int(rest[0])})
+        state_s = "已立即拦截停充" if r.get("blocked") else ("不限充" if r.get("limit") == 100 else "已就绪(达到上限自动停充)")
+        done(r, f"限充阈值 -> {r.get('limit')}% ({r.get('backend', '')} · {state_s})")
+    elif op == "battery":
+        if rest and rest[0] in ("Long_Life", "Standard", "Trickle"):
+            r = call({"op": "battery_mode", "value": rest[0]})
+            done(r, f"官方电池护航 -> {BAT_MODE_CN.get(rest[0], rest[0])}")
+        sys.exit("用法: mrvctl battery Long_Life|Standard|Trickle")
     elif op == "kbd":
-        if len(rest) >= 4 and rest[0] == "color":
-            r = call({"op": "kbd", "rgb": rest[1:4]})
+        if len(rest) == 4 and rest[0] == "color" and all(x.isdigit() for x in rest[1:4]):
+            r = call({"op": "kbd", "rgb": [int(x) for x in rest[1:4]]})
             done(r, f"RGB -> {r.get('rgb')}")
         elif len(rest) >= 2 and rest[0] == "effect" and rest[1] in ("solid", "rainbow", "off"):
             r = call({"op": "kbd", "effect": rest[1]})
@@ -165,11 +230,6 @@ def main():
             r = call({"op": "kbd", "brightness": int(rest[0])})
             done(r, f"背光 -> {r.get('brightness')}/{r.get('max')}")
         sys.exit("用法: mrvctl kbd <0-200> | kbd color <R> <G> <B> | kbd effect solid|rainbow|off")
-    elif op == "charge":
-        if not rest or not rest[0].isdigit():
-            sys.exit("用法: mrvctl charge <20-100>")
-        r = call({"op": "charge", "value": int(rest[0])})
-        done(r, f"限充阈值 -> {r.get('limit')}%")
     elif op == "mux":
         if rest and rest[0] == "query":
             r = call({"op": "mux", "value": "query"})
@@ -189,5 +249,5 @@ def main():
 
 if __name__ == "__main__":
     import signal
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # 管道被关闭时静默退出 (如 | head)
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     main()

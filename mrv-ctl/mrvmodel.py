@@ -14,9 +14,9 @@ import os
 import time
 
 MODELS_PATHS = (
-    "/usr/share/mrv-ctl/models.json",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "models.json"),
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "models.json"),
+    "/usr/share/mrv-ctl/models.json",
 )
 CALIB_FILE = "/var/lib/mrvd/calibration.json"
 DSDT = "/sys/firmware/acpi/tables/DSDT"

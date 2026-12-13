@@ -1,13 +1,14 @@
 Package: mrv-ctl
-Version: 3.5.1
+Version: 4.0.0
 Section: utils
 Priority: optional
 Architecture: all
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, acpi-call-dkms
+Depends: python3 (>= 3.10), acpi-call-dkms
+Recommends: python3-pyside6.qtwidgets, python3-pyside6.qtqml, python3-pyside6.qtquick
 Maintainer: ss12wzh <313742508+ss12wzh@users.noreply.github.com>
-Homepage: https://github.com/ss12wzh/mechrevo-linux-control
-Description: 机械革命 Linux 控制台 (40/50 系游戏本)
+Homepage: https://github.com/Sucasej3R/mechrevo-linux-control
+Description: 机械革命 Linux 控制台 v4.0 (40/50 系游戏本)
  对标 Windows 版 L-Mechrevo 的开源控制台:
- 性能模式、GPU 功耗解锁(Dynamic Boost)、键盘 RGB、
- 电池限充、独显直连、托盘与悬浮窗。
+ 性能模式、自定义功耗墙与风扇曲线、GPU 功耗解锁(Dynamic Boost)、
+ 定时限充与三档护电池、ITE 8291 键盘 RGB、独显直连与 Qt6 QML 原生界面。
  支持 Uniwill 准系统机械革命游戏本。

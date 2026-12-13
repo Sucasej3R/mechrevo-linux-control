@@ -9,10 +9,18 @@
   },
   {
     "id": "mechrevo-canglong-16xpro",
+    "name": "机械革命 苍龙 16X Pro (X6xR55xY, R9 9955HX + RTX 5070 Ti)",
+    "match": {"board_prefix": "CANGLONG Series-X6xR55", "vendor": "MECHREVO"},
+    "verified": {"bios": "N.1.18MRO43", "date": "2026-12-05"},
+    "cpu_ppt_w": {"office": 45, "balanced": 85, "boost": 145},
+    "notes": "EC 96.0 (GFID=25) 出厂预设: 静音 45/45/45W 80°C, 平衡 75/85/85W 95°C, 狂暴 145/145/174W 95°C; 支持 0x07F4-0x07F6 定时限充、狂暴子模式、自定义功耗墙与 RamFan1 风扇曲线"
+  },
+  {
+    "id": "mechrevo-canglong-9955hx",
     "name": "机械革命 苍龙 16X Pro (R9 9955HX + RTX 5070 Ti)",
     "match": {"vendor": "MECHREVO", "cpu_contains": "9955HX"},
-    "verified": {"date": "2026-11-01"},
-    "cpu_ppt_w": {"office": 45, "balanced": 85, "boost": 115},
-    "notes": "R9 9955HX 满载稳态; 狂暴档受 97°C 温度墙限制稳态约 105-120 W"
+    "verified": {"date": "2026-12-05"},
+    "cpu_ppt_w": {"office": 45, "balanced": 85, "boost": 145},
+    "notes": "R9 9955HX 通用匹配档案"
   }
 ]
